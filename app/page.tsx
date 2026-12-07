@@ -340,7 +340,7 @@ export default function ResumePage() {
                 Experience
               </h4>
               <SectionEntry
-                date="Oct 2025 → Present"
+                date="Oct 2025 → Oct 2026"
                 title="IT Intern"
                 org="INSS"
               />
