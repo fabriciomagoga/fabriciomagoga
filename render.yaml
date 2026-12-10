@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: cobalt-api
+    runtime: docker
+    dockerfilePath: ./cobalt/Dockerfile
+    plan: free
+    envVars:
+      - key: API_PORT
+        value: "10000"
+      - key: API_URL
+        sync: false
