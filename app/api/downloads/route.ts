@@ -103,6 +103,85 @@ async function requestTikWm(url: string) {
   return data.data;
 }
 
+async function requestInstagramRapidApi(parsedUrl: URL) {
+  const apiKey = process.env.RAPIDAPI_KEY;
+  if (!apiKey) return null;
+
+  const match = parsedUrl.pathname.match(/\/(p|reel|tv)\/([^/?]+)/);
+  const mediaCode = match?.[2];
+  if (!mediaCode) return null;
+
+  const response = await fetch(
+    `https://instagram-scraper-stable-api.p.rapidapi.com/get_media_data_v2.php?media_code=${encodeURIComponent(mediaCode)}`,
+    {
+      method: "GET",
+      headers: {
+        "x-rapidapi-key": apiKey,
+        "x-rapidapi-host": "instagram-scraper-stable-api.p.rapidapi.com",
+      },
+    }
+  );
+
+  if (!response.ok) {
+    console.error("Instagram RapidAPI HTTP error:", response.status, await response.text());
+    return null;
+  }
+  const data = await response.json();
+  if (!data || data.error) {
+    console.error("Instagram RapidAPI data error:", data);
+    return null;
+  }
+
+  const imageUrl =
+    data.image_versions2?.candidates?.[0]?.url ||
+    data.carousel_media?.[0]?.image_versions2?.candidates?.[0]?.url ||
+    data.display_url ||
+    null;
+
+  const videoUrl =
+    data.video_versions?.[0]?.url ||
+    data.carousel_media?.[0]?.video_versions?.[0]?.url ||
+    data.video_url ||
+    null;
+
+  const audioUrl =
+    data.clips_metadata?.music_info?.music_asset_info?.progressive_download_url ||
+    null;
+
+  return {
+    title: data.caption?.text?.slice(0, 80) || "Post do Instagram",
+    thumbnail: imageUrl,
+    uploader: data.user?.username || null,
+    videoUrl: videoUrl || imageUrl,
+    audioUrl,
+  };
+}
+
+async function requestInstagramEmbedImage(parsedUrl: URL): Promise<string | null> {
+  const match = parsedUrl.pathname.match(/\/(p|reel|tv)\/([^/?]+)/);
+  if (!match) return null;
+
+  const embedUrl = `https://www.instagram.com/${match[1]}/${match[2]}/embed/captioned/`;
+  const response = await fetch(embedUrl, {
+    headers: {
+      "User-Agent":
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    },
+  });
+
+  if (!response.ok) return null;
+  const html = await response.text();
+
+  const imgMatch =
+    html.match(/<img[^>]+class="[^"]*EmbeddedMediaImage[^"]*"[^>]+src="([^"]+)"/) ||
+    html.match(/<img[^>]+src="([^"]+)"[^>]+class="[^"]*EmbeddedMediaImage[^"]*"/) ||
+    html.match(/"display_url":"([^"]+)"/) ||
+    html.match(/(https:\/\/scontent[^"'\s\\]+\.jpg[^"'\s\\]*)/);
+
+  if (!imgMatch?.[1]) return null;
+  return imgMatch[1].replace(/&amp;/g, "&").replace(/\\u0026/g, "&");
+}
+
 async function requestCobalt(url: string, downloadMode: "auto" | "audio" = "auto") {
   const response = await fetch(COBALT_API_URL, {
     method: "POST",
@@ -178,7 +257,38 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    const data = await requestCobalt(parsedUrl.toString(), "auto");
+    let data;
+    try {
+      data = await requestCobalt(parsedUrl.toString(), "auto");
+    } catch (cobaltError) {
+      if (platform === "Instagram") {
+        const igData = await requestInstagramRapidApi(parsedUrl);
+        if (igData?.videoUrl) {
+          return NextResponse.json({
+            title: igData.title,
+            thumbnail: igData.thumbnail,
+            duration: null,
+            uploader: igData.uploader,
+            platform,
+            url: parsedUrl.toString(),
+            downloadUrl: igData.videoUrl,
+          });
+        }
+        const imageUrl = await requestInstagramEmbedImage(parsedUrl);
+        if (imageUrl) {
+          return NextResponse.json({
+            title: "Imagem do Instagram",
+            thumbnail: imageUrl,
+            duration: null,
+            uploader: null,
+            platform,
+            url: parsedUrl.toString(),
+            downloadUrl: imageUrl,
+          });
+        }
+      }
+      throw cobaltError;
+    }
 
     const downloadUrl =
       data.url ||
@@ -256,12 +366,30 @@ export async function GET(request: NextRequest) {
       downloadUrl = type === "audio" ? tikData.music || null : tikData.play || null;
       defaultFilename = tikData.title || "tiktok_video";
     } else {
-      const data = await requestCobalt(parsedUrl.toString(), type);
-      downloadUrl =
-        data.url ||
-        (Array.isArray(data.picker) && data.picker[0]?.url) ||
-        null;
-      defaultFilename = data.filename || "video";
+      try {
+        const data = await requestCobalt(parsedUrl.toString(), type);
+        downloadUrl =
+          data.url ||
+          (Array.isArray(data.picker) && data.picker[0]?.url) ||
+          null;
+        defaultFilename = data.filename || "video";
+      } catch (cobaltError) {
+        if (platform === "Instagram") {
+          const igData = await requestInstagramRapidApi(parsedUrl);
+          if (igData) {
+            downloadUrl =
+              type === "audio"
+                ? igData.audioUrl || igData.videoUrl
+                : igData.videoUrl;
+            defaultFilename = igData.title || "instagram_post";
+          } else {
+            downloadUrl = await requestInstagramEmbedImage(parsedUrl);
+            defaultFilename = "instagram_image";
+          }
+        } else {
+          throw cobaltError;
+        }
+      }
     }
 
     if (!downloadUrl) {
@@ -293,10 +421,19 @@ export async function GET(request: NextRequest) {
       );
     }
 
+    const contentType =
+      fileResponse.headers.get("content-type") ||
+      (type === "audio" ? "audio/mp4" : "video/mp4");
+    const isImage = contentType.startsWith("image/");
+    const finalExt = isImage ? "jpg" : ext;
+    const finalFilename = safeName.endsWith(`.${finalExt}`)
+      ? safeName
+      : `${safeName}.${finalExt}`;
+
     return new NextResponse(fileResponse.body, {
       headers: {
-        "Content-Type": fileResponse.headers.get("content-type") || (type === "audio" ? "audio/mp4" : "video/mp4"),
-        "Content-Disposition": `attachment; filename="${filename}"`,
+        "Content-Type": contentType,
+        "Content-Disposition": `attachment; filename="${finalFilename}"`,
       },
     });
   } catch (error) {
