@@ -276,7 +276,7 @@ export async function GET(request: NextRequest) {
     const ext = type === "audio" ? "m4a" : "mp4";
     const filename = safeName.endsWith(`.${ext}`) ? safeName : `${safeName}.${ext}`;
 
-    if (downloadUrl.includes("/tunnel")) {
+    if (platform === "YouTube" || downloadUrl.includes("/tunnel")) {
       return NextResponse.redirect(downloadUrl);
     }
 
