@@ -1,2 +1,2 @@
-ignoredOptionalDependencies:
-  - sharp
+overrides:
+  sharp: ":optional"
