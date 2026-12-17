@@ -158,7 +158,7 @@ function FooterLinks() {
     },
     {
       label: "Github",
-      href: "https://github.com/fabricio-magoga",
+      href: "https://github.com/fabriciomagoga",
       external: true,
     },
     {
@@ -383,6 +383,7 @@ export default function ResumePage() {
                 Projects
               </h4>
               <SectionEntry date="2025" title="URL Shortener" href="/url" />
+              <SectionEntry date="2026" title="Media Downloader" href="/downloads" />
             </section>
           </div>
         </div>

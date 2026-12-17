@@ -348,11 +348,22 @@ export async function GET(request: NextRequest) {
         : [];
 
       if (type === "audio") {
-        const bestAudio = adaptive.find((f: { mimeType?: string }) =>
-          f.mimeType?.includes("audio/mp4")
-        ) || adaptive.find((f: { mimeType?: string }) =>
+        const audioFormats = adaptive.filter((f: { mimeType?: string }) =>
           f.mimeType?.includes("audio/")
         );
+        const isDefaultAudio = (f: {
+          audioTrack?: { audioIsDefault?: boolean };
+        }) => f.audioTrack?.audioIsDefault === true;
+        const isMp4Audio = (f: { mimeType?: string }) =>
+          f.mimeType?.includes("audio/mp4");
+        const bestAudio =
+          audioFormats.find(
+            (f: { audioTrack?: { audioIsDefault?: boolean }; mimeType?: string }) =>
+              isDefaultAudio(f) && isMp4Audio(f)
+          ) ||
+          audioFormats.find(isDefaultAudio) ||
+          audioFormats.find(isMp4Audio) ||
+          audioFormats[0];
         downloadUrl = bestAudio?.url || null;
       } else {
         const bestVideo = formats.find((f: { mimeType?: string }) =>
